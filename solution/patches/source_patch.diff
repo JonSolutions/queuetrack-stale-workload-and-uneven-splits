@@ -1,0 +1,150 @@
+diff --git a/backend/server.js b/backend/server.js
+index b506276..f2f7510 100644
+--- a/backend/server.js
++++ b/backend/server.js
+@@ -69,7 +69,10 @@ app.post('/api/tickets', (req, res) => {
+ });
+ 
+ app.delete('/api/tickets/:id', (req, res) => {
+-  const id = req.params.id;
++  const id = Number(req.params.id);
++  if (!Number.isInteger(id)) {
++    return res.status(400).json({ error: 'ticket id must be an integer' });
++  }
+   const removed = store.deleteTicket(id);
+   if (!removed) {
+     return res.status(404).json({ error: `no ticket with id ${id}` });
+diff --git a/backend/store.js b/backend/store.js
+index 26aa7eb..eb65861 100644
+--- a/backend/store.js
++++ b/backend/store.js
+@@ -33,17 +33,34 @@ function createAgent(name) {
+ }
+ 
+ /**
+- * Split `totalPoints` equally among `resolverIds`, in whole points.
++ * Split `totalPoints` equally among `resolverIds`, in whole points, such
++ * that the shares sum to exactly `totalPoints`. Any remainder from integer
++ * division is distributed one point at a time, in order, to the first
++ * resolvers in the list.
+  */
+ function splitEqually(totalPoints, resolverIds) {
+   const n = resolverIds.length;
+-  const share = Math.floor(totalPoints / n);
+-  return resolverIds.map((agentId) => ({
++  const base = Math.floor(totalPoints / n);
++  const remainder = totalPoints - base * n;
++  return resolverIds.map((agentId, index) => ({
+     agent_id: agentId,
+-    share_points: share
++    share_points: base + (index < remainder ? 1 : 0)
+   }));
+ }
+ 
++/**
++ * Split `totalPoints` among `resolverIds` in proportion to `weights` (a
++ * map of agent_id -> positive weight; anyone missing, or given a
++ * non-positive/non-finite value, defaults to a weight of 1).
++ *
++ * Uses the largest-remainder method: each resolver's exact proportional
++ * share is rounded down, then the leftover points are handed out one at a
++ * time to whichever resolvers had the largest fractional remainder in
++ * their raw (un-rounded) share -- not simply the first people in the
++ * list. Ties are broken by list order. For equal weights this reduces to
++ * exactly the same result as splitEqually, since every raw share then has
++ * an identical fractional part.
++ */
+ function splitByWeights(totalPoints, resolverIds, weights) {
+   const w = resolverIds.map((id) => {
+     const weight = weights ? weights[id] : undefined;
+@@ -55,9 +72,12 @@ function splitByWeights(totalPoints, resolverIds, weights) {
+   const distributed = base.reduce((sum, b) => sum + b, 0);
+   const remainder = totalPoints - distributed;
+ 
++  const byRemainingFraction = resolverIds.map((_, index) => index);
++  byRemainingFraction.sort((a, b) => (raw[b] - base[b]) - (raw[a] - base[a]) || a - b);
++
+   const shares = base.slice();
+   for (let k = 0; k < remainder; k++) {
+-    shares[k] += 1;
++    shares[byRemainingFraction[k]] += 1;
+   }
+ 
+   return resolverIds.map((agentId, index) => ({
+@@ -147,7 +167,7 @@ function computeWorkload() {
+   }
+ 
+   for (const dispute of disputes) {
+-    totals.set(dispute.agent_id, (totals.get(dispute.agent_id) || 0) + dispute.points);
++    totals.set(dispute.agent_id, (totals.get(dispute.agent_id) || 0) - dispute.points);
+   }
+ 
+   return agents.map((agent) => ({
+diff --git a/frontend/src/App.js b/frontend/src/App.js
+index be14df3..02249be 100644
+--- a/frontend/src/App.js
++++ b/frontend/src/App.js
+@@ -1,4 +1,4 @@
+-import React, { useCallback, useEffect, useState } from 'react';
++import React, { useCallback, useEffect, useRef, useState } from 'react';
+ import * as api from './api';
+ import './App.css';
+ 
+@@ -28,6 +28,14 @@ export default function App() {
+   const [disputeAgent, setDisputeAgent] = useState('');
+   const [disputePoints, setDisputePoints] = useState('');
+ 
++  // A plain boolean state update alone isn't enough to stop a second click
++  // that lands before React has re-rendered the disabled button, since both
++  // click handlers can start running before either state update flushes.
++  // The ref is checked synchronously, before any await, so it blocks a
++  // second submission regardless of render timing.
++  const isSubmittingTicketRef = useRef(false);
++  const [isSubmittingTicket, setIsSubmittingTicket] = useState(false);
++
+   const fetchAgents = useCallback(async () => {
+     setAgents(await api.getAgents());
+   }, []);
+@@ -66,12 +74,15 @@ export default function App() {
+ 
+   async function handleAddTicket(e) {
+     e.preventDefault();
++    if (isSubmittingTicketRef.current) return;
+     setError('');
+     const pointsValue = Math.round(parseFloat(effortPoints));
+     if (!title.trim() || !openedBy || !Number.isFinite(pointsValue) || pointsValue <= 0 || resolvers.length === 0) {
+       setError('Fill in a title, a positive number of effort points, who opened it, and who is resolving it.');
+       return;
+     }
++    isSubmittingTicketRef.current = true;
++    setIsSubmittingTicket(true);
+     try {
+       const weights = {};
+       resolvers.forEach((id) => {
+@@ -90,9 +101,14 @@ export default function App() {
+       setEffortPoints('');
+       setResolvers([]);
+       setResolverWeights({});
+-      await fetchTickets();
++      // Creating a ticket changes every resolver's credited workload, not
++      // just the ticket list, so both views are refreshed together.
++      await Promise.all([fetchTickets(), fetchWorkload()]);
+     } catch (err) {
+       setError(err.message);
++    } finally {
++      isSubmittingTicketRef.current = false;
++      setIsSubmittingTicket(false);
+     }
+   }
+ 
+@@ -220,7 +236,9 @@ export default function App() {
+                 </label>
+               ))}
+             </fieldset>
+-            <button type="submit">Open ticket</button>
++            <button type="submit" disabled={isSubmittingTicket}>
++              Open ticket
++            </button>
+           </form>
+ 
+           <h2>Dispute credit</h2>

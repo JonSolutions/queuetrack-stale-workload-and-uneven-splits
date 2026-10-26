@@ -1,0 +1,41 @@
+schema_version = "1.1"
+
+[task]
+name = "queuetrack/stale-workload-and-uneven-splits"
+description = "QueueTrack, a support ticket triage queue, mishandles workload credit and its own data in six ways: equal splits silently drop a point when the effort doesn't divide evenly, custom-weighted splits hand rounding points to whoever is listed first instead of whoever's fractional share is actually largest, disputing credit moves an agent's workload the wrong direction instead of down, the workload panel doesn't refresh after opening a ticket until the page is reloaded, closing a ticket never actually removes it because the delete route compares a string ID against a numeric one, and rapidly double-clicking \"Open ticket\" can create the same ticket twice."
+authors = [{ name = "Jordan Ellis" }]
+keywords = ["react", "express", "state-sync", "rounding", "support-tickets", "full-stack", "race-condition", "idempotency"]
+
+[metadata]
+category = "bug-fix"
+task_family = "full-stack-defect-bundle"
+source_repo = "queuetrack"
+base_commit = "55915c8653f31da520da236cc941a723200d33d2"
+fail_to_pass_count = 9
+pass_to_pass_count = 2
+skipped_meta_files = []
+
+[verifier]
+timeout_sec = 600.0
+user = "root"
+
+[verifier.env]
+
+[agent]
+timeout_sec = 1800.0
+user = "root"
+
+[solution]
+
+[solution.env]
+
+[environment]
+build_timeout_sec = 1200.0
+cpus = 2
+memory_mb = 4096
+storage_mb = 10240
+gpus = 0
+gpu_types = []
+allow_internet = true
+
+[environment.env]
